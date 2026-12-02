@@ -16,6 +16,7 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
+from pyftms.client.errors import CharacteristicNotFound
 
 from .const import DOMAIN
 from .coordinator import DataCoordinator
@@ -73,6 +74,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: FtmsConfigEntry) -> bool
         await ftms.connect()
 
     except BleakError as exc:
+        raise ConfigEntryNotReady(translation_key="connection_failed") from exc
+
+    except CharacteristicNotFound as exc:
+        # Seen when the machine was switched off (or half-asleep) while HA
+        # started: the link comes up but GATT discovery is incomplete. Treat it
+        # as transient so HA retries instead of leaving the entry in
+        # setup_error until a manual reload.
+        try:
+            await ftms.disconnect()
+        except Exception:  # noqa: BLE001 - best effort cleanup
+            _LOGGER.debug("Disconnect after incomplete discovery failed", exc_info=True)
         raise ConfigEntryNotReady(translation_key="connection_failed") from exc
 
     assert ftms.machine_type.name
