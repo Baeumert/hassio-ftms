@@ -1,5 +1,6 @@
 """The FTMS integration."""
 
+import asyncio
 import logging
 
 import pyftms
@@ -82,7 +83,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: FtmsConfigEntry) -> bool
         # as transient so HA retries instead of leaving the entry in
         # setup_error until a manual reload.
         try:
-            await ftms.disconnect()
+            # BlueZ can block on disconnect of a half-set-up link; never let
+            # cleanup hang setup (seen 2026-12-02: bootstrap timeout).
+            async with asyncio.timeout(5):
+                await ftms.disconnect()
         except Exception:  # noqa: BLE001 - best effort cleanup
             _LOGGER.debug("Disconnect after incomplete discovery failed", exc_info=True)
         raise ConfigEntryNotReady(translation_key="connection_failed") from exc
