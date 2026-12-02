@@ -5,6 +5,7 @@ import logging
 
 import pyftms
 from bleak.exc import BleakError
+from bleak_retry_connector import clear_cache
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.match import BluetoothCallbackMatcher
 from homeassistant.config_entries import ConfigEntry
@@ -89,6 +90,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: FtmsConfigEntry) -> bool
                 await ftms.disconnect()
         except Exception:  # noqa: BLE001 - best effort cleanup
             _LOGGER.debug("Disconnect after incomplete discovery failed", exc_info=True)
+        # A stale/incomplete BlueZ GATT cache makes every retry fail the same
+        # way (seen 2026-12-02); drop it so the next attempt rediscovers.
+        try:
+            async with asyncio.timeout(10):
+                cleared = await clear_cache(ftms.address)
+            _LOGGER.warning(
+                "Incomplete GATT discovery for %s, BlueZ cache cleared: %s",
+                ftms.address,
+                cleared,
+            )
+        except Exception:  # noqa: BLE001 - best effort cleanup
+            _LOGGER.debug("Clearing BlueZ cache failed", exc_info=True)
         raise ConfigEntryNotReady(translation_key="connection_failed") from exc
 
     assert ftms.machine_type.name
